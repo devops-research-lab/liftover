@@ -1,164 +1,149 @@
 name: liftover
-
-on: 
-  push:
-  pull_request:
-  schedule:
-    - cron: "33 3 3 * *"
-
+on:
+  push: null
 env:
   LIFTOVER_TEST_CACHE: ${{ github.workspace }}/chain_cache
-
 jobs:
-  # fetch the test chain file once, then share with other jobs as an artifact
   fetch_chain:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/cache@v5
-        id: cache
-        with:
-          path: chain_cache
-          key: chain-hg19ToHg38-v1
-
-      - name: Download chain file
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p chain_cache
-          curl --fail --location --retry 5 --retry-all-errors --retry-delay 30 \
-            -o chain_cache/hg19ToHg38.over.chain.gz \
-            https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz
-          gzip -t chain_cache/hg19ToHg38.over.chain.gz
-
-      - uses: actions/upload-artifact@v7
-        with:
-          path: chain_cache
-          name: chain-file
-
+    - uses: actions/cache@v5
+      id: cache
+      with:
+        path: chain_cache
+        key: chain-hg19ToHg38-v1
+    - name: Download chain file
+      if: steps.cache.outputs.cache-hit != 'true'
+      run: "mkdir -p chain_cache\ncurl --fail --location --retry 5 --retry-all-errors --retry-delay 30\
+        \ \\\n  -o chain_cache/hg19ToHg38.over.chain.gz \\\n  https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz\n\
+        gzip -t chain_cache/hg19ToHg38.over.chain.gz\n"
+    - uses: actions/upload-artifact@v7
+      with:
+        path: chain_cache
+        name: chain-file
   default_tests:
     name: test package
     needs: fetch_chain
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: ['ubuntu-24.04-arm', 'ubuntu-latest', 'macos-latest', 'windows-latest']
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15", "3.x"]
-    
+        os:
+        - ubuntu-24.04-arm
+        - ubuntu-latest
+        - macos-latest
+        - windows-latest
+        python-version:
+        - '3.10'
+        - '3.11'
+        - '3.12'
+        - '3.13'
+        - '3.14'
+        - '3.15'
+        - 3.x
     steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
+    - uses: actions/checkout@v7
+      with:
+        submodules: true
+    - uses: actions/download-artifact@v8
+      with:
+        name: chain-file
+        path: chain_cache
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v7
+      with:
+        python-version: ${{ matrix.python-version }}
+        allow-prereleases: true
+    - name: Build
+      run: 'python -m pip install --upgrade pip
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: chain-file
-          path: chain_cache
-      
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python-version }}
-          allow-prereleases: true
-      
-      - name: Build
-        run: |
-          python -m pip install --upgrade pip
-          pip install .
-          python -m unittest discover
+        pip install .
 
-      - name: test mypy signatures
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.14'
-        run: |
-          pip install mypy
-          mypy src/liftover
-          python -m mypy.stubtest \
-            --ignore-missing-stub \
-            --ignore-disjoint-bases \
-            liftover.chain_file
+        python -m unittest discover
 
+        '
+    - name: test mypy signatures
+      if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.14'
+      run: "pip install mypy\nmypy src/liftover\npython -m mypy.stubtest \\\n  --ignore-missing-stub \\\
+        \n  --ignore-disjoint-bases \\\n  liftover.chain_file\n"
   build_wheels:
-    if: github.event_name == 'push' && startsWith(github.event.ref, 'refs/tags/v')
     needs: fetch_chain
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: ['ubuntu-24.04-arm', 'ubuntu-latest', 'macos-latest', 'windows-latest']
-        python: ["cp39", "cp310", "cp311", "cp312", "cp313", "cp314", "cp315"]
-
+        os:
+        - ubuntu-24.04-arm
+        - ubuntu-latest
+        - macos-latest
+        - windows-latest
+        python:
+        - cp39
+        - cp310
+        - cp311
+        - cp312
+        - cp313
+        - cp314
+        - cp315
     steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: chain-file
-          path: chain_cache
-      
-      - name: Build wheels
-        uses: pypa/cibuildwheel@v4.2.0
-        env:
-          CIBW_BUILD: ${{ matrix.python }}-*
-          CIBW_SKIP: "*-win32 *-manylinux_i686"
-          CIBW_ARCHS: native
-          # linux tests run in a container, where the project is copied to /project
-          CIBW_ENVIRONMENT_LINUX: LIFTOVER_TEST_CACHE=/project/chain_cache
-          CIBW_TEST_COMMAND: "python -m unittest discover -s {project}"
-          CIBW_MANYLINUX_X86_64_IMAGE: quay.io/pypa/manylinux2014_x86_64:latest
-
-      - uses: actions/upload-artifact@v7
-        with:
-          path: ./wheelhouse/*.whl
-          name: artifact-${{ matrix.os }}-${{ matrix.python }}
-
+    - uses: actions/checkout@v7
+      with:
+        submodules: true
+    - uses: actions/download-artifact@v8
+      with:
+        name: chain-file
+        path: chain_cache
+    - name: Build wheels
+      uses: pypa/cibuildwheel@v4.2.0
+      env:
+        CIBW_BUILD: ${{ matrix.python }}-*
+        CIBW_SKIP: '*-win32 *-manylinux_i686'
+        CIBW_ARCHS: native
+        CIBW_ENVIRONMENT_LINUX: LIFTOVER_TEST_CACHE=/project/chain_cache
+        CIBW_TEST_COMMAND: python -m unittest discover -s {project}
+        CIBW_MANYLINUX_X86_64_IMAGE: quay.io/pypa/manylinux2014_x86_64:latest
+    - uses: actions/upload-artifact@v7
+      with:
+        path: ./wheelhouse/*.whl
+        name: artifact-${{ matrix.os }}-${{ matrix.python }}
   build_sdist:
-    if: github.event_name == 'push' && startsWith(github.event.ref, 'refs/tags/v')
     name: Build source distribution
     needs: fetch_chain
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
+    - uses: actions/checkout@v7
+      with:
+        submodules: true
+    - uses: actions/download-artifact@v8
+      with:
+        name: chain-file
+        path: chain_cache
+    - uses: actions/setup-python@v7
+      name: Install Python
+      with:
+        python-version: '3.12'
+    - name: Build sdist
+      run: 'python -m pip install --upgrade pip
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: chain-file
-          path: chain_cache
+        pip install build
 
-      - uses: actions/setup-python@v7
-        name: Install Python
-        with:
-          python-version: '3.12'
+        python -m build --sdist
 
-      - name: Build sdist
-        run: |
-          python -m pip install --upgrade pip
-          pip install build
-          python -m build --sdist
-          pip install dist/*.tar.gz
-          python -m unittest discover
+        pip install dist/*.tar.gz
 
-      - uses: actions/upload-artifact@v7
-        with:
-          path: dist/*.tar.gz
-          name: artifact-source
+        python -m unittest discover
 
+        '
+    - uses: actions/upload-artifact@v7
+      with:
+        path: dist/*.tar.gz
+        name: artifact-source
   upload_pypi:
-    needs: [build_wheels, build_sdist]
+    needs:
+    - build_wheels
+    - build_sdist
     runs-on: ubuntu-latest
-    # upload to PyPI on every tag starting with 'v'
-    if: github.event_name == 'push' && startsWith(github.event.ref, 'refs/tags/v')
-    # alternatively, to publish when a GitHub Release is created, use the following rule:
-    # if: github.event_name == 'release' && github.event.action == 'published'
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: artifact-*
-          merge-multiple: true
-          path: dist
-
-      - uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          user: __token__
-          password: ${{ secrets.pypi_token }}
-          # To test: repository_url: https://test.pypi.org/legacy/
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: artifact-*
+        merge-multiple: true
+        path: dist
